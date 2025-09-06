@@ -7,6 +7,383 @@
 <body>
 <h1>RPG admin panel</h1>
 <h2>Accounts list:</h2>
+<label for="table_row_select">Count per page:</label>
+<select id="table_row_select"></select>
+<table id="table_accounts">
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Name</th>
+            <th>Title</th>
+            <th>Race</th>
+            <th>Profession</th>
+            <th>Level</th>
+            <th>Birthday</th>
+            <th>Banned</th>
+            <th>Edit</th>
+            <th>Delete</th>
+        </tr>
+    </thead>
+    <tbody></tbody>
+</table>
+<nav id="table_acc_pagination"></nav>
+<hr>
+<br>
+<h2>Create new account</h2>
+<form id="new_form" class="form-plain" autocomplete="off">
+    <div class="form-row">
+        <label>Name:
+            <input id="new_name" type="text" maxlength="12" required>
+        </label>
+        <label>Title:
+            <input id="new_title" type="text" maxlength="30" required>
+        </label>
+        <label>Race:
+            <select id="new_race"></select>
+        </label>
+        <label>Profession:
+            <select id="new_profession"></select>
+        </label>
+        <label>Level:
+            <input id="new_level" type="number" min="0" max="100" value="0">
+        </label>
+        <label>Birthday:
+            <input id="new_birthday" type="date">
+        </label>
+        <label>Banned:
+            <select id="new_banned_sel">
+                <option value="false" selected>NO</option>
+                <option value="true">YES</option>
+            </select>
+        </label>
+        <button type="button" id="new_create_btn" class="icon-button-plain">
+            <img src="../img/save.png" alt="Save">
+        </button>
+    </div>
+</form>
 
+
+
+<script>
+$(function () {
+    const $tableFull = $('#table_accounts');
+    const $tableAccounts = $('#table_accounts tbody');
+    const $selectRows = $('#table_row_select');
+    const $paginationTable = $('#table_acc_pagination');
+
+    const ICONS = {
+        edit: `<img src="../img/edit.png" alt="Edit">`,
+        del: `<img src="../img/delete.png" alt="Delete">`,
+        save: `<img src="../img/save.png" alt="Save">`
+    };
+
+    const RACES = new Set();
+    const PROFESSIONS = new Set();
+
+    $selectRows.empty();
+    for (let i = 3; i <= 20; i++) {
+        $selectRows.append(`<option value="${i}">${i}</option>`);
+    }
+    $selectRows.val('3');
+
+    let totalAccounts = 0;
+    let rowProPage = +$selectRows.val();
+    let pageTable = 0;
+    let pagesTable = 0;
+
+    $.get('rest/players/count').done(function (n) {
+        totalAccounts = parseInt(n, 10) || 0;
+        pagesTable = Math.max(1, Math.ceil(totalAccounts / rowProPage));
+        preloadEnums(totalAccounts);
+        loadPage(0);
+    });
+
+    $selectRows.on('change', function () {
+       rowProPage = +$(this).val() || 3;
+       pageTable = 0;
+        pagesTable = Math.max(1, Math.ceil(totalAccounts / rowProPage));
+        loadPage(0);
+    });
+
+    $paginationTable.on('click', 'button[data-page]', function () {
+       const pg = +$(this).data('page');
+       if (Number.isFinite(pg) && pg !== pageTable) {
+           loadPage(pg);
+       }
+    });
+
+
+    $tableFull.on('click', '.button-delete', function () {
+       const id = $(this).data('id');
+       if (!id) return;
+       if (!confirm(`Delete account with #${id}?`)) return;
+
+       $.ajax({
+          method: 'DELETE',
+          url: `rest/players/${id}`
+       }).done(function () {
+           refreshTable();
+       });
+    });
+
+    $tableFull.on('click', '.button-edit', function () {
+       const $btn = $(this);
+       const mode = $btn.data('mode') || 'edit';
+       const $tr = $btn.closest('tr');
+       const id = $btn.data('id');
+
+       if (mode === 'edit') {
+           $tr.find('.button-delete').hide();
+           $btn.html(ICONS.save).data('mode', 'save');
+           makeEditable($tr);
+       } else {
+           const collectData = collectEditData($tr);
+           if (!collectData.name) {
+               alert('Name cant empty');
+               return;
+           }
+
+           $.ajax({
+              method: 'POST',
+              url: `rest/players/${id}`,
+              contentType: 'application/json; charset=UTF-8',
+              dataType: 'json',
+              data: JSON.stringify(collectData),
+           }).done(function () {
+               refreshTable();
+           }).fail(function (x) {
+               alert('Save failed: ' + (x.responseText || x.status));
+
+               $btn.html(ICONS.edit).data('mode', 'edit');
+               $tr.find('.button-delete').show();
+               cancelEdit($tr);
+           });
+       }
+    });
+
+    $('#new_create_btn').on('click', function () {
+       const name = $('#new_name').val().trim();
+       const title = $('#new_title').val().trim();
+       const race = ($('#new_race').val() || '').toUpperCase();
+       const profession = ($('#new_profession').val() || '').toUpperCase();
+       const level = Number($('#new_level').val());
+       const dateEl = document.getElementById('new_birthday');
+       const banned = $('#new_banned_sel').val() === 'true';
+
+        let birthday = Number.isFinite(dateEl?.valueAsNumber) ? dateEl.valueAsNumber : NaN;
+        if (!Number.isFinite(birthday)) {
+            const s = dateEl?.value || '';
+            birthday = s ? new Date(s + 'T00:00:00').getTime() : NaN;
+        }
+        if (!Number.isFinite(birthday)) {
+            alert('Set Birthday');
+            return;
+        }
+
+       if (name.length < 1 || name.length > 12) {
+           alert('Name max 12 symbols');
+           return;
+       }
+       if (title.length < 1 || title.length > 30) {
+           alert('Title max 30 symbols');
+           return;
+       }
+       if (!race) {
+           alert('set Race');
+           return;
+       }
+       if (!profession) {
+           alert('set Profession');
+           return;
+       }
+       if (!Number.isFinite(level) || level < 0 || level > 100) {
+           alert('Level 0-100');
+           return;
+       }
+
+       const payload = {name, title, race, profession, level, birthday, banned};
+
+       $.ajax({
+          method: 'POST',
+          url: 'rest/players',
+          contentType: 'application/json; charset=UTF-8',
+          dataType: 'json',
+          data: JSON.stringify(payload)
+       }).done(function (){
+           $('#new_form')[0].reset();
+           refreshTable();
+       }).fail(function (x) {
+           alert('Create failed: ' + (x.responseText || x.status));
+       });
+    });
+
+    function makeEditable($tr) {
+        toInput($tr.find('td[data-key="name"]'));
+        toInput($tr.find('td[data-key="title"]'));
+
+        toSelect($tr.find('td[data-key="race"]'), Array.from(RACES));
+        toSelect($tr.find('td[data-key="profession"]'), Array.from(PROFESSIONS));
+
+        toCheckbox($tr.find('td[data-key="banned"]'));
+    }
+
+    function refreshTable() {
+        $.get('rest/players/count').done(function (n) {
+            totalAccounts = parseInt(n, 10) || 0;
+            pagesTable = Math.max(1, Math.ceil(totalAccounts / rowProPage));
+            if (pageTable >= pagesTable) {
+                pageTable = pagesTable - 1;
+            }
+            RACES.clear();
+            PROFESSIONS.clear();
+            preloadEnums(totalAccounts);
+            loadPage(pageTable);
+        });
+    }
+
+
+
+    function loadPage(page) {
+        $.ajax({
+            method: "GET",
+            url: "rest/players",
+            dataType: "json",
+            data: {pageNumber: page, pageSize: rowProPage}
+        }).done(function (list) {
+            pageTable = page;
+            renderRows(Array.isArray(list) ? list : []);
+            renderPagination();
+        });
+    }
+
+    function renderRows(data) {
+
+        data.forEach(p => {
+           if (p.race) RACES.add(String(p.race).toUpperCase());
+           if (p.profession) PROFESSIONS.add(String(p.profession).toUpperCase());
+        });
+
+        const rows = data.map((player, index) => {
+            const id = (player.id ?? (pageTable*rowProPage + index + 1));
+            const name = player.name;
+            const title = player.title;
+            const race = String(player.race);
+            const profession = String(player.profession);
+            const level = player.level;
+            const birthday = new Date(Number(player.birthday)).toLocaleDateString('en-US');
+
+            const bannedBool = !!player.banned;
+            const bannedText = (player.banned != null) ? (bannedBool ? "Yes" : "No") : '';
+
+            const currentId = player.id;
+
+            return `
+                <tr>
+                    <td>${id}</td>
+                    <td data-key="name">${name}</td>
+                    <td data-key="title">${title}</td>
+                    <td data-key="race" data-value="${race}">${race}</td>
+                    <td data-key="profession" data-value="${profession}">${profession}</td>
+                    <td>${level}</td>
+                    <td>${birthday}</td>
+                    <td data-key="banned" data-value="${bannedBool}">${bannedText}</td>
+                    <td>
+                        <button class="icon-button button-edit" data-id="${currentId ?? ''}" data-mode="edit" title="Edit">
+                            ${ICONS.edit}
+                        </button>
+                    </td>
+                    <td>
+                        <button class="icon-button button-delete" data-id="${currentId ?? ''}" title="Delete">
+                            ${ICONS.del}
+                        </button>
+                    </td>
+                </tr>`;
+        }).join('');
+        $tableAccounts.html(rows);
+        refreshCreateAccount();
+    }
+
+    function renderPagination() {
+        let html = '';
+        for (let i = 0; i < pagesTable; i++) {
+            const active = (i === pageTable) ? ' is-active' : '';
+            html += `<button type="button" class="page_num${active}" data-page="${i}">
+            ${i+1}</button>`;
+        }
+        $paginationTable.html(html);
+    }
+
+    function collectEditData($tr) {
+        const $name = $tr.find('td[data-key="name"] input');
+        const $title = $tr.find('td[data-key="title"] input');
+        const $race = $tr.find('td[data-key="race"] select');
+        const $profession = $tr.find('td[data-key="profession"] select');
+        const $banned = $tr.find('td[data-key="banned"] input[type="checkbox"]');
+
+        return {
+          name: $name.val().trim(),
+          title: $title.val().trim(),
+          race: ($race.val() || '').toUpperCase(),
+          profession: ($profession.val() || '').toUpperCase(),
+          banned: $banned.is(':checked')
+        };
+    }
+
+    function preloadEnums(total) {
+        $.ajax({
+            method: 'GET',
+            url: 'rest/players',
+            dataType: 'json',
+            data: {pageNumber: 0, pageSize: total || 1000  }
+        }).done(function (list) {
+            (list || []).forEach(p => {
+                if (p.race) RACES.add(String(p.race).toUpperCase());
+                if (p.profession) PROFESSIONS.add(String(p.profession).toUpperCase());
+            })
+            refreshCreateAccount();
+        });
+    }
+
+    function cancelEdit($tr) {
+
+    }
+
+    function toInput($td) {
+        const v = ($td.text() || '').trim();
+        $td.data('orig', v).html(`<input type="text" value="${v}">`);
+    }
+
+    function toSelect($td, options) {
+        const raw = String($td.data('value') || $td.text() || '').toUpperCase();
+        const opts = (options && options.length) ? options : [raw].filter(Boolean);
+        const html = `<select>${
+            opts.map(o => {
+                const sel = (o === raw) ? ' selected' : '';
+                return `<option value="${o}"${sel}>${o}</option>`;
+            }).join('')
+        }</select>`;
+        $td.html(html);
+    }
+
+    function toCheckbox($td) {
+        const raw = String($td.data('value')).toLowerCase() === 'true';
+        $td.html(`<label><input type="checkbox"${raw ? ' checked' : ''}>Banned</label>`);
+    }
+
+    function refreshCreateAccount() {
+        const $race = $('#new_race');
+        const $prof = $('#new_profession');
+        const races = Array.from(RACES).sort();
+        const profs = Array.from(PROFESSIONS).sort();
+        const makeOpts = (arr) =>
+            arr.length
+                ? ['<option value="" selected disabled>-choose-</option>', ...arr.map(v => `<option value="${v}">${v}</option>`)].join('')
+                : '<option value="" selected disabled>-no data-</option>';
+        $race.html(makeOpts(races));
+        $prof.html(makeOpts(profs));
+    }
+
+});
+</script>
 </body>
 </html>
